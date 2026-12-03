@@ -3,6 +3,7 @@ import { AudioControls } from "./components/AudioControls/AudioControls";
 import { SettingsSheet } from "./components/BottomSheet/SettingsSheet";
 import { CameraSelector } from "./components/CameraSelector/CameraSelector";
 import { CameraView } from "./components/CameraView/CameraView";
+import { DemoSongs } from "./components/DemoSongs/DemoSongs";
 import { FingerDebugOverlay } from "./components/FingerDebug/FingerDebugOverlay";
 import { GestureHud } from "./components/GestureHud/GestureHud";
 import { GuidePanel } from "./components/GuidePanel/GuidePanel";
@@ -399,6 +400,10 @@ export default function App() {
           instrument={audio.instrument}
           onSelect={audio.selectInstrument}
         />
+        <DemoSongs
+          engineRef={audio.engineRef}
+          audioReady={audio.status === "ready"}
+        />
         {chordMode ? (
           <>
             <KeySelector keyId={keyId} onChange={changeKey} />
@@ -587,6 +592,10 @@ export default function App() {
         <InstrumentSelector
           instrument={audio.instrument}
           onSelect={audio.selectInstrument}
+        />
+        <DemoSongs
+          engineRef={audio.engineRef}
+          audioReady={audio.status === "ready"}
         />
         {chordMode && <KeySelector keyId={keyId} onChange={changeKey} />}
         <PianoRangeSelector range={pianoRange} onChange={changeRange} />
