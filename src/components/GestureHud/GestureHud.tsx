@@ -25,8 +25,8 @@ export function GestureHud({ keyId, snapshot }: GestureHudProps) {
   const degreeLabel = snapshot.degree === null ? "—" : (DEGREE_ROMANS[snapshot.degree] ?? "—");
 
   return (
-    <div className="panel tone-mint flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-stretch sm:gap-4 sm:px-4">
-      <section className="min-w-0 sm:flex-1">
+    <div className="panel tone-mint flex flex-col gap-2 px-3 py-2">
+      <section className="min-w-0">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[9px] font-medium uppercase tracking-[0.22em] text-ink">
             Left hand
@@ -58,7 +58,8 @@ export function GestureHud({ keyId, snapshot }: GestureHudProps) {
         </p>
       </section>
 
-      <section className="flex min-w-0 flex-col items-center justify-center border-y-2 border-edge/60 py-2.5 sm:w-[200px] sm:border-x-2 sm:border-y-0 sm:px-4 sm:py-0">
+      {/* Stays stacked: the readout lives in a narrow rail, not across the stage. */}
+      <section className="flex min-w-0 flex-col items-center justify-center border-y-2 border-edge/60 py-2.5">
         <span className="text-[8px] uppercase tracking-[0.24em] text-ink-faint">Chord</span>
         <span className="mt-0.5 font-display text-[26px] font-bold uppercase leading-none tracking-[-0.01em] text-ink sm:text-[32px]">
           {snapshot.chordName ?? "—"}
@@ -72,7 +73,7 @@ export function GestureHud({ keyId, snapshot }: GestureHudProps) {
         </span>
       </section>
 
-      <section className="min-w-0 sm:flex-1">
+      <section className="min-w-0">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[9px] font-medium uppercase tracking-[0.22em] text-ink">
             Right hand

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
+import { LandmarkSmoother } from "../lib/landmark-smoother";
 import { createHandLandmarker, toHandFrame } from "../lib/mediapipe";
 import type { LandmarkerOptions } from "../lib/mediapipe";
 import type { HandFrame, TrackingStatus } from "../types/hand";
@@ -79,6 +80,10 @@ export function useHandTracking(
     let frames = 0;
     let windowStart = performance.now();
     let failures = 0;
+    // Landmark jitter is removed here, once, so every consumer (overlay,
+    // classifier, pitch, chords) works from the same steady positions.
+    const smoother = new LandmarkSmoother();
+    let filteredAt = 0;
     let calibrated = 0;
     let calibrationStart = 0;
     let calibrationDone = false;
@@ -115,8 +120,19 @@ export function useHandTracking(
         const result = landmarker.detectForVideo(video, timestamp);
         const cost = performance.now() - inferenceStart;
         inferenceCost = inferenceCost === 0 ? cost : inferenceCost + (cost - inferenceCost) * 0.12;
-        frameRef.current = toHandFrame(result, timestamp, video.videoWidth, video.videoHeight);
-        if (frameRef.current.hands.length > 0) lastHandsSeen = now;
+        const next = toHandFrame(result, timestamp, video.videoWidth, video.videoHeight);
+        if (next.hands.length > 0) {
+          const dt =
+            filteredAt === 0
+              ? 1 / FPS_FAST
+              : Math.min(0.1, Math.max(0.005, (timestamp - filteredAt) / 1000));
+          filteredAt = timestamp;
+          smoother.apply(next.hands, dt);
+        } else {
+          smoother.reset();
+        }
+        frameRef.current = next;
+        if (next.hands.length > 0) lastHandsSeen = now;
         failures = 0;
 
         // Calibration is real work: wait for a few detections before declaring
@@ -180,6 +196,7 @@ export function useHandTracking(
       cancelled = true;
       cancelAnimationFrame(raf);
       frameRef.current = { ...EMPTY_HAND_FRAME };
+      smoother.reset();
       landmarkerRef.current = null;
       landmarker?.close();
       landmarker = null;

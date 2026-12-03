@@ -365,9 +365,9 @@ export default function App() {
   );
 
   return (
-    <main className="relative h-dvh w-full overflow-hidden bg-paper text-ink select-none lg:flex lg:gap-2 lg:p-2">
+    <main className="relative h-dvh w-full overflow-hidden bg-paper text-ink select-none lg:flex lg:gap-1.5 lg:p-1.5">
       {/* Desktop left rail */}
-      <aside className="scroll-thin hidden w-[226px] shrink-0 flex-col gap-2 lg:flex lg:overflow-y-auto">
+      <aside className="scroll-thin hidden w-[206px] shrink-0 flex-col gap-2 lg:flex lg:overflow-y-auto">
         <div className="flex items-start justify-between gap-2 border-b-2 border-edge px-1 pb-2">
           <div>
             <p className="font-display text-[18px] font-bold uppercase leading-[0.84] tracking-[-0.02em] text-ink">
@@ -524,12 +524,13 @@ export default function App() {
             </div>
           )}
         </div>
-
-        <div className="hidden lg:block">{hud}</div>
       </section>
 
       {/* Desktop right rail */}
-      <aside className="scroll-thin hidden w-[256px] shrink-0 flex-col gap-2 lg:order-3 lg:flex lg:overflow-y-auto">
+      <aside className="scroll-thin hidden w-[238px] shrink-0 flex-col gap-2 lg:order-3 lg:flex lg:overflow-y-auto">
+        {/* The readout lives in the rail so the camera keeps the full column. */}
+        {hud}
+
         <AudioControls
           status={audio.status}
           volume={audio.volume}
@@ -549,16 +550,6 @@ export default function App() {
           audioReady={audio.status === "ready"}
         />
 
-        <div className="panel tone-lilac flex flex-col gap-1 px-3 py-2">
-          <span className="text-[9px] font-semibold uppercase tracking-[0.24em] text-gold">
-            {chordMode ? "Right hand" : "Pitch"}
-          </span>
-          <p className="text-[11px] leading-relaxed text-ink-soft">
-            {chordMode
-              ? "Raise it to open the tone and add volume. One to four fingers choose root, 1st inversion, 7th or dominant 7th; the thumb shifts an octave."
-              : "Hold an extended fingertip and slide it: up bends the pitch higher, down bends it lower. Straighten the finger to play louder, relax it to soften the note. Every finger keeps its own voice."}
-          </p>
-        </div>
       </aside>
 
       {/* Mobile chrome */}

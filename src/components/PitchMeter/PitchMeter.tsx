@@ -23,7 +23,6 @@ export function PitchMeter({ window, snapshot }: PitchMeterProps) {
   const octave = lead?.octave;
   const hz = lead?.hz ?? 0;
   const direction = lead?.direction ?? 0;
-  const speed = Math.abs(lead?.speed ?? 0);
 
   return (
     <div className="panel tone-coral flex flex-col gap-2 px-3 py-2">
@@ -34,9 +33,6 @@ export function PitchMeter({ window, snapshot }: PitchMeterProps) {
             Slide to bend · straighten for volume
           </p>
         </div>
-        <span className="font-mono text-[8px] uppercase tracking-[0.16em] text-gold/80">
-          {window.low}–{window.high} midi
-        </span>
       </div>
 
       <div className="flex items-stretch gap-3">
@@ -59,24 +55,14 @@ export function PitchMeter({ window, snapshot }: PitchMeterProps) {
               <span className="ml-2 text-ink-soft">{describe(lead)}</span>
             )}
           </span>
-          <div className="mt-2 flex items-center gap-1.5">
-            <span
-              className={`grid h-5 w-5 place-items-center rounded-[3px] border-2 border-edge text-[11px] leading-none shadow-[2px_2px_0_var(--color-edge)] transition-colors duration-150 ${
-                direction === 0
-                  ? "bg-paper-soft text-ink-faint"
-                  : "bg-gold text-ink"
-              }`}
-              aria-hidden="true"
-            >
-              {DIRECTION_GLYPH[direction]}
-            </span>
-            <div className="relative h-[3px] flex-1 overflow-hidden rounded-[2px] bg-line/60">
-              <div
-                className="absolute inset-y-0 left-0 rounded-[2px] bg-gradient-to-r from-bronze to-gold transition-[width] duration-100"
-                style={{ width: `${Math.min(100, (speed / 12) * 100)}%` }}
-              />
-            </div>
-          </div>
+          <span
+            className={`mt-2 grid h-5 w-5 place-items-center rounded-[3px] border-2 border-edge text-[11px] leading-none shadow-[2px_2px_0_var(--color-edge)] transition-colors duration-150 ${
+              direction === 0 ? "bg-paper-soft text-ink-faint" : "bg-gold text-ink"
+            }`}
+            aria-hidden="true"
+          >
+            {DIRECTION_GLYPH[direction]}
+          </span>
         </div>
 
         <div className="relative w-9 shrink-0">
