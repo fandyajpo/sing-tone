@@ -551,7 +551,7 @@ export default function App() {
           <p className="text-[11px] leading-relaxed text-ink-soft">
             {chordMode
               ? "Raise it to open the tone and add volume. One to four fingers choose root, 1st inversion, 7th or dominant 7th; the thumb shifts an octave."
-              : "Hold an extended fingertip and slide it: up bends the pitch higher, down bends it lower, and holding still keeps it steady. Every finger keeps its own voice."}
+              : "Hold an extended fingertip and slide it: up bends the pitch higher, down bends it lower. Straighten the finger to play louder, relax it to soften the note. Every finger keeps its own voice."}
           </p>
         </div>
       </aside>

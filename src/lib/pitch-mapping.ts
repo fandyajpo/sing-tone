@@ -57,6 +57,23 @@ export function midiFromY(y: number, window: PitchWindow, sensitivity: number): 
   return window.low + shaped * (window.high - window.low);
 }
 
+/** Extension at which a sounding finger sits at its quietest. */
+const QUIET_EXTENSION = 0.52;
+/** Extension travel from that quiet point to full level. */
+const LOUD_TRAVEL = 0.42;
+
+/**
+ * How far a fingertip is raised out of the palm → level 0..1.
+ *
+ * Only an extended finger is allowed to sound, so the distance between "just
+ * armed" and "straight" is the whole dynamic range a performer has. This is a
+ * plain 0..1 travel: turning it into decibels, and the floor that keeps a
+ * relaxed finger audible, belong to the voices that play it.
+ */
+export function volumeForExtension(extension: number): number {
+  return clamp01((extension - QUIET_EXTENSION) / LOUD_TRAVEL);
+}
+
 export function readPitch(midi: number): PitchReading {
   const nearest = Math.round(midi);
   const note = midiToNote(nearest);

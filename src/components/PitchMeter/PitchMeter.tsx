@@ -31,7 +31,7 @@ export function PitchMeter({ window, snapshot }: PitchMeterProps) {
         <div>
           <p className="text-[9px] uppercase tracking-[0.24em] text-ink-faint">Pitch</p>
           <p className="mt-0.5 text-[10px] leading-snug text-ink-soft">
-            Move a fingertip up or down
+            Slide to bend · straighten for volume
           </p>
         </div>
         <span className="font-mono text-[8px] uppercase tracking-[0.16em] text-gold/80">
@@ -131,12 +131,13 @@ function describe(voice: PitchVoice): string {
 
 function VoiceChip({ voice }: { voice: PitchVoice }) {
   const active = voice.phase === "bending";
+  const level = clamp01(voice.level);
   return (
     <span
       className={`flex items-center gap-1 rounded-[3px] border-2 border-edge px-1.5 py-0.5 font-mono text-[9px] tracking-[0.06em] shadow-[2px_2px_0_var(--color-edge)] transition-all duration-150 ${
         active ? "bg-gold text-ink" : "bg-paper-soft text-ink-soft"
       }`}
-      title={`${voice.hand} ${voice.finger} · ${voice.hz.toFixed(1)} Hz`}
+      title={`${voice.hand} ${voice.finger} · ${voice.hz.toFixed(1)} Hz · ${Math.round(level * 100)}% volume`}
     >
       <span
         className={`h-1 w-1 rounded-[1px] ${active ? "bg-gold" : "bg-line"}`}
@@ -145,6 +146,17 @@ function VoiceChip({ voice }: { voice: PitchVoice }) {
       {voice.note}
       {voice.octave}
       <span className="text-[8px] text-ink-faint">{MOVE_GLYPH[voice.movement]}</span>
+      <span
+        className={`ml-0.5 block h-[3px] w-3 overflow-hidden rounded-[1px] ${
+          active ? "bg-ink/20" : "bg-line/70"
+        }`}
+        aria-hidden="true"
+      >
+        <span
+          className={`block h-full rounded-[1px] ${active ? "bg-ink" : "bg-gold"}`}
+          style={{ width: `${level * 100}%` }}
+        />
+      </span>
     </span>
   );
 }

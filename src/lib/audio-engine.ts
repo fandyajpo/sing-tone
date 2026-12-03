@@ -273,13 +273,21 @@ export class AudioEngine {
    * Pitch mode: one independent voice per fingertip. `pitchTo` glides the
    * voice's frequency signal, so a sliding finger bends instead of retriggering.
    */
-  pitchOn(key: string, midi: number, velocity = 0.85): void {
+  pitchOn(key: string, midi: number, velocity: number, level: number): void {
     if (!this.pitchPool) this.pitchPool = new PitchVoicePool(this.instrument, this.shelf);
-    this.pitchPool.noteOn(key, midi, velocity);
+    this.pitchPool.noteOn(key, midi, velocity, level);
   }
 
   pitchTo(key: string, midi: number, glide = 0.045): void {
     this.pitchPool?.setMidi(key, midi, glide);
+  }
+
+  /**
+   * Fingertip lift → loudness for one voice. Raising the finger crescendos the
+   * held note; relaxing it fades back without releasing the pitch.
+   */
+  pitchLevel(key: string, level: number): void {
+    this.pitchPool?.setLevel(key, level);
   }
 
   pitchOff(key: string): void {

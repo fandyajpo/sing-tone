@@ -40,11 +40,9 @@ export function CameraView({
         muted
         autoPlay
         aria-label="Live camera feed"
-        className="absolute inset-0 h-full w-full -scale-x-100 object-cover opacity-85"
-        style={{ filter: "saturate(0.92) contrast(1.04) brightness(0.86)" }}
+        className="absolute inset-0 h-full w-full -scale-x-100 object-cover"
+        style={{ filter: "saturate(0.9) contrast(1.03) brightness(0.94)" }}
       />
-
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(85%_65%_at_50%_32%,rgba(255,107,97,0.06),transparent_62%)]" />
 
       {status !== "ready" && <div className="absolute inset-0 bg-paper/92 backdrop-blur-md" />}
 
@@ -60,7 +58,7 @@ export function CameraView({
                   ? "Raise a hand into the frame and extend a finger. Lift it to raise the pitch, lower it to bend down."
                   : "Raise both hands into the frame, palms toward the camera, then hold up one to five fingers on your left hand."
                 : pitchMode
-                  ? "Extend any fingertip and slide it up or down. Each held finger sounds its own continuous pitch."
+                  ? "Slide a fingertip up or down to bend the note, and straighten it to play louder."
                   : "Hold up 1–5 fingers on your left hand to pick the chord degree, then show your right hand to set the voicing."}
             </p>
           </div>

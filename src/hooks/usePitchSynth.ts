@@ -226,7 +226,6 @@ export function usePitchSynth({
                 active: false,
                 extension: reading.extension,
                 label: null,
-                finger,
                 pulse: 0,
                 tone,
               });
@@ -238,15 +237,27 @@ export function usePitchSynth({
           let state = states.get(key);
 
           if (!state) {
-            state = createVoiceState(reading.y, feel, now);
+            state = createVoiceState(reading.y, feel, now, reading.extension);
             state.velocity = 0.72 + Math.min(0.24, (move?.speed ?? 0) * 0.2);
             states.set(key, state);
-            audioRef.current?.pitchOn(key, state.midi, state.velocity);
+            // The lift is handed over with the attack, so a soft finger starts
+            // soft instead of blooming at full volume and dropping back.
+            audioRef.current?.pitchOn(key, state.midi, state.velocity, state.level);
             renderer.burst(point.x, point.y, 0.55);
           } else {
-            const step = advanceVoiceState(state, reading.y, dt, feel, now);
+            const step = advanceVoiceState(
+              state,
+              reading.y,
+              dt,
+              feel,
+              now,
+              reading.extension,
+            );
             if (step.midiChanged) {
               audioRef.current?.pitchTo(key, state.midi, step.glide);
+            }
+            if (step.levelChanged) {
+              audioRef.current?.pitchLevel(key, state.level);
             }
           }
 
@@ -301,6 +312,7 @@ export function usePitchSynth({
             direction: state.speed > STILL_SPEED ? 1 : state.speed < -STILL_SPEED ? -1 : 0,
             speed: state.speed,
             velocity: state.velocity,
+            level: state.level,
           };
           voices.push(voice);
           if (!lead || Math.abs(voice.speed) > Math.abs(lead.speed)) lead = voice;

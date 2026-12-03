@@ -1,4 +1,9 @@
-import { followAlpha, midiFromY, type PitchWindow } from "./pitch-mapping";
+import {
+  followAlpha,
+  midiFromY,
+  volumeForExtension,
+  type PitchWindow,
+} from "./pitch-mapping";
 
 /** Semitones per second below which a finger counts as still. */
 export const STILL_SPEED = 0.35;
@@ -24,6 +29,8 @@ export interface PitchVoiceState {
   /** Smoothed vertical speed in semitones/second, positive = rising pitch. */
   speed: number;
   velocity: number;
+  /** Smoothed loudness 0..1, driven by how far the fingertip is raised. */
+  level: number;
   phase: PitchPhase;
   noteChangedAt: number;
 }
@@ -33,15 +40,23 @@ export interface PitchStep {
   midiChanged: boolean;
   /** Ramp time for that frequency change. */
   glide: number;
+  /** True when the smoothed loudness moved enough to send a new level. */
+  levelChanged: boolean;
 }
 
-export function createVoiceState(y: number, feel: PitchFeel, now: number): PitchVoiceState {
+export function createVoiceState(
+  y: number,
+  feel: PitchFeel,
+  now: number,
+  extension: number,
+): PitchVoiceState {
   return {
     y,
     lastY: y,
     midi: midiFromY(y, feel.window, feel.sensitivity),
     speed: 0,
     velocity: 0.78,
+    level: volumeForExtension(extension),
     phase: "active",
     noteChangedAt: now - 1000,
   };
@@ -63,6 +78,8 @@ function glideFor(feel: PitchFeel, speed: number): number {
  * - A large jump (hand re-acquired) snaps instead of gliding across the frame.
  * - Pitch is only rewritten when it actually moved, which keeps stationary
  *   fingers from spamming the audio graph.
+ * - Loudness follows the fingertip's extension, smoothed so a noisy score
+ *   never makes the note wobble in volume.
  */
 export function advanceVoiceState(
   state: PitchVoiceState,
@@ -70,6 +87,7 @@ export function advanceVoiceState(
   dt: number,
   feel: PitchFeel,
   now: number,
+  extension: number,
 ): PitchStep {
   const alpha = Math.min(
     0.92,
@@ -94,6 +112,13 @@ export function advanceVoiceState(
     midiChanged = true;
   }
 
+  const previousLevel = state.level;
+  const targetLevel = volumeForExtension(extension);
+  state.level += (targetLevel - state.level) * (1 - Math.exp(-dt / 0.07));
+  // About 0.08 dB per step: past hearing, and it stops the audio graph being
+  // re-ramped on every frame of a slow gesture.
+  const levelChanged = Math.abs(state.level - previousLevel) > 0.01;
+
   state.phase = Math.abs(state.speed) > STILL_SPEED ? "bending" : "stationary";
-  return { midiChanged, glide: glideFor(feel, state.speed) };
+  return { midiChanged, glide: glideFor(feel, state.speed), levelChanged };
 }

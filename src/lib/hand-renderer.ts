@@ -11,7 +11,7 @@ export interface RenderFingertip {
   /** Extension confidence 0..1, drawn as a partial ring. */
   extension: number;
   label: string | null;
-  /** Which finger this is; drawn as a T/I/M/R/P tag under the marker. */
+  /** Which finger this is; a sounding marker is tagged T/I/M/R/P underneath. */
   finger?: FingerName;
   /** 1 immediately after a strike, decaying to 0. */
   pulse: number;
@@ -62,7 +62,7 @@ interface Particle {
   drag: number;
 }
 
-const MAX_PARTICLES = 220;
+const MAX_PARTICLES = 96;
 
 function makeParticle(): Particle {
   return { x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 1, ember: 0, drag: 0.9 };
@@ -90,16 +90,16 @@ export class HandVisionRenderer {
   private alive = 0;
 
   burst(x: number, y: number, strength: number): void {
-    const count = Math.round(10 + strength * 12);
+    const count = Math.round(6 + strength * 8);
     for (let i = 0; i < count; i += 1) this.spawn(x, y, 1.1, true);
   }
 
   /** Slow ambient sparks while a fingertip holds a note. */
   emit(x: number, y: number, dt: number): void {
     this.trailAccumulator += dt;
-    if (this.trailAccumulator < 0.055) return;
+    if (this.trailAccumulator < 0.09) return;
     this.trailAccumulator = 0;
-    this.spawn(x, y, 0.4, false);
+    this.spawn(x, y, 0.34, false);
   }
 
   private spawn(x: number, y: number, strength: number, energetic: boolean): void {
@@ -172,9 +172,9 @@ export class HandVisionRenderer {
   }
 
   /**
-   * A quiet wireframe over the performer's real hand: palm body, bones, joints.
-   * It is deliberately drawn under the fingertip markers so it never competes
-   * with the notes, but it makes the detection legible frame by frame.
+   * A quiet wireframe over the performer's real hand: palm body, bones and five
+   * anchor joints. It stays thin and low-contrast so the camera reads as a
+   * clean picture of the player, with the notes on top of it.
    */
   private drawSkeleton(ctx: CanvasRenderingContext2D, hand: RenderHand): void {
     const points = hand.points;
@@ -185,7 +185,7 @@ export class HandVisionRenderer {
     // cross each other on a real hand, so the fill stays stable.
     const wrist = points[0];
     if (wrist) {
-      ctx.fillStyle = `rgba(${tone.rgb}, 0.07)`;
+      ctx.fillStyle = `rgba(${tone.rgb}, 0.05)`;
       ctx.beginPath();
       ctx.moveTo(wrist.x, wrist.y);
       for (const index of [5, 9, 13, 17]) {
@@ -197,8 +197,8 @@ export class HandVisionRenderer {
     }
 
     // Bones, as one path and one stroke.
-    ctx.strokeStyle = `rgba(${tone.rgb}, 0.52)`;
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = `rgba(${tone.rgb}, 0.38)`;
+    ctx.lineWidth = 1.3;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
@@ -211,22 +211,13 @@ export class HandVisionRenderer {
     }
     ctx.stroke();
 
-    // Joints sit on a dark seat so they stay legible over skin, cloth and a
-    // bright window alike.
-    ctx.fillStyle = "rgba(13, 10, 8, 0.42)";
-    for (let i = 0; i < points.length; i += 1) {
-      const point = points[i];
+    // Five joints only: enough to read the pose, too few to clutter the feed.
+    ctx.fillStyle = `rgba(${tone.rgb}, 0.72)`;
+    for (const index of [0, 5, 9, 13, 17]) {
+      const point = points[index];
       if (!point) continue;
       ctx.beginPath();
-      ctx.arc(point.x, point.y, i === 0 ? 5 : 3.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = tone.solid;
-    for (let i = 0; i < points.length; i += 1) {
-      const point = points[i];
-      if (!point) continue;
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, i === 0 ? 3.4 : 2, 0, Math.PI * 2);
+      ctx.arc(point.x, point.y, index === 0 ? 3.2 : 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -248,41 +239,44 @@ export class HandVisionRenderer {
 
     ctx.save();
     ctx.globalCompositeOperation = "source-over";
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
     const title = hand.label.toUpperCase();
     const titleWidth = ctx.measureText(title).width;
     ctx.font = "500 8px ui-monospace, SFMono-Regular, Menlo, monospace";
     const detailWidth = ctx.measureText(hand.detail).width;
 
-    const boxWidth = Math.max(titleWidth, detailWidth) + 22;
-    const boxHeight = 34;
+    // One compact line: name on the left, live detection on the right.
+    const boxWidth = Math.max(88, titleWidth + detailWidth + 24);
+    const boxHeight = 25;
     const boxX = clamp(wrist.x - boxWidth / 2, 6, Math.max(6, width - boxWidth - 6));
-    const boxY = clamp(wrist.y + 18, 6, Math.max(6, height - boxHeight - 6));
+    const boxY = clamp(wrist.y + 16, 6, Math.max(6, height - boxHeight - 6));
 
-    ctx.fillStyle = "rgba(13, 10, 8, 0.86)";
+    ctx.fillStyle = "rgba(13, 10, 8, 0.78)";
     drawRoundRect(ctx, boxX, boxY, boxWidth, boxHeight, 3);
     ctx.fill();
-    ctx.strokeStyle = `rgba(${tone.rgb}, 0.92)`;
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgba(${tone.rgb}, 0.7)`;
+    ctx.lineWidth = 1;
     ctx.stroke();
 
     ctx.fillStyle = tone.solid;
-    ctx.fillRect(boxX + 1, boxY + 4, 3, boxHeight - 8);
+    ctx.fillRect(boxX + 1, boxY + 4, 2, boxHeight - 8);
 
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.fillStyle = "#f1e8d9";
-    ctx.fillText(title, boxX + 11, boxY + 13.5);
+    ctx.fillText(title, boxX + 9, boxY + 12.5);
 
     ctx.font = "500 8px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "rgba(241, 232, 217, 0.7)";
-    ctx.fillText(hand.detail, boxX + 11, boxY + 24.5);
+    ctx.fillStyle = "rgba(241, 232, 217, 0.62)";
+    ctx.textAlign = "right";
+    ctx.fillText(hand.detail, boxX + boxWidth - 8, boxY + 12.5);
+    ctx.textAlign = "left";
 
     const lock = clamp01(hand.confidence);
-    const barWidth = boxWidth - 22;
-    ctx.fillStyle = "rgba(241, 232, 217, 0.16)";
-    ctx.fillRect(boxX + 11, boxY + boxHeight - 5, barWidth, 2);
-    ctx.fillStyle = tone.solid;
-    ctx.fillRect(boxX + 11, boxY + boxHeight - 5, barWidth * lock, 2);
+    const barWidth = boxWidth - 18;
+    ctx.fillStyle = "rgba(241, 232, 217, 0.14)";
+    ctx.fillRect(boxX + 9, boxY + boxHeight - 4, barWidth, 1.5);
+    ctx.fillStyle = `rgba(${tone.rgb}, 0.9)`;
+    ctx.fillRect(boxX + 9, boxY + boxHeight - 4, barWidth * lock, 1.5);
     ctx.restore();
   }
 
@@ -374,15 +368,10 @@ export class HandVisionRenderer {
 
     if (tip.active && tip.pulse > 0) {
       const spread = 1 - tip.pulse;
-      ctx.strokeStyle = `rgba(232, 197, 138, ${0.35 * tip.pulse})`;
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = `rgba(232, 197, 138, ${0.3 * tip.pulse})`;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(tip.x, tip.y, 8 + spread * 24, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = `rgba(185, 130, 73, ${0.16 * tip.pulse})`;
-      ctx.beginPath();
-      ctx.arc(tip.x, tip.y, 5 + spread * 38, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, 8 + spread * 22, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -396,31 +385,10 @@ export class HandVisionRenderer {
     ctx.arc(tip.x, tip.y, tone === "active" ? 3.4 : 2.4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Little corner ticks give the marker a bolder, instrument-panel read.
-    if (tone === "active") {
-      const arm = 5;
-      ctx.strokeStyle = "rgba(13, 10, 8, 0.55)";
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(tip.x - ringRadius - arm, tip.y - ringRadius);
-      ctx.lineTo(tip.x - ringRadius, tip.y - ringRadius);
-      ctx.lineTo(tip.x - ringRadius, tip.y - ringRadius - arm);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(tip.x + ringRadius + arm, tip.y + ringRadius);
-      ctx.lineTo(tip.x + ringRadius, tip.y + ringRadius);
-      ctx.lineTo(tip.x + ringRadius, tip.y + ringRadius + arm);
-      ctx.stroke();
-    }
-
-    if (tip.finger) {
-      drawFingerTag(
-        ctx,
-        tip.x,
-        tip.y + ringRadius + 10,
-        FINGER_GLYPH[tip.finger],
-        tone === "active",
-      );
+    // Only a sounding fingertip is labelled; quiet fingers stay unadorned so
+    // the camera picture keeps breathing room.
+    if (tip.finger && tone === "active") {
+      drawFingerTag(ctx, tip.x, tip.y + ringRadius + 9, FINGER_GLYPH[tip.finger]);
     }
 
     if (tip.label) {
@@ -435,7 +403,7 @@ export class HandVisionRenderer {
       const r = Math.round(214 + particle.ember * 18);
       const g = Math.round(150 + (1 - particle.ember) * 47);
       const b = Math.round(93 + particle.ember * 35);
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha * 0.55})`;
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha * 0.42})`;
       ctx.beginPath();
       ctx.arc(particle.x, particle.y, particle.size * (0.5 + alpha * 0.9), 0, Math.PI * 2);
       ctx.fill();
@@ -448,15 +416,14 @@ function drawFingerTag(
   x: number,
   y: number,
   glyph: string,
-  active: boolean,
 ): void {
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.font = "600 8px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(13, 10, 8, 0.65)";
+  ctx.fillStyle = "rgba(13, 10, 8, 0.6)";
   ctx.fillText(glyph, x, y + 0.8);
-  ctx.fillStyle = active ? "rgba(241, 232, 217, 0.95)" : "rgba(241, 232, 217, 0.62)";
+  ctx.fillStyle = "rgba(241, 232, 217, 0.9)";
   ctx.fillText(glyph, x, y);
   ctx.restore();
 }
@@ -492,19 +459,20 @@ function drawNoteLabel(
 ): void {
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
-  ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
 
   const textWidth = ctx.measureText(label).width;
-  const boxX = clamp(x + 15, 6, Math.max(6, width - textWidth - 20));
-  const boxY = clamp(y - 29, 8, Number.POSITIVE_INFINITY);
+  const boxX = clamp(x + 14, 6, Math.max(6, width - textWidth - 18));
+  const boxY = clamp(y - 27, 8, Number.POSITIVE_INFINITY);
 
-  ctx.fillStyle = "rgba(25, 22, 19, 0.9)";
-  ctx.fillRect(boxX - 5, boxY, textWidth + 10, 16);
-  ctx.strokeStyle = "rgba(214, 164, 93, 0.75)";
-  ctx.lineWidth = 1.6;
-  ctx.strokeRect(boxX - 5.5, boxY + 0.5, textWidth + 11, 15);
+  ctx.fillStyle = "rgba(25, 22, 19, 0.84)";
+  drawRoundRect(ctx, boxX - 5, boxY, textWidth + 10, 15, 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(214, 164, 93, 0.6)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
   ctx.fillStyle = "#f1e8d9";
-  ctx.fillText(label, boxX, boxY + 11.5);
+  ctx.fillText(label, boxX, boxY + 10.6);
   ctx.restore();
 }

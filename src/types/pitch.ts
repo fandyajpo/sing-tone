@@ -27,6 +27,8 @@ export interface PitchVoice {
   /** Vertical speed in semitones per second (positive = rising). */
   speed: number;
   velocity: number;
+  /** Smoothed loudness 0..1, set by how far the fingertip is raised. */
+  level: number;
 }
 
 export interface PitchSnapshot {
