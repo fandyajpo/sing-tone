@@ -27,6 +27,13 @@ export interface LandmarkerOptions {
   minTrackingConfidence: number;
 }
 
+let activeDelegate: "GPU" | "CPU" | null = null;
+
+/** Which delegate the running landmarker was actually built with. */
+export function getActiveDelegate(): "GPU" | "CPU" | null {
+  return activeDelegate;
+}
+
 export const DEFAULT_LANDMARKER_OPTIONS: LandmarkerOptions = {
   numHands: 2,
   minHandDetectionConfidence: 0.5,
@@ -66,9 +73,11 @@ export async function createHandLandmarker(
   let landmarker: HandLandmarker;
   try {
     landmarker = await build("GPU");
+    activeDelegate = "GPU";
   } catch {
     // GPU delegate is unavailable on plenty of machines; CPU still runs fine.
     landmarker = await build("CPU");
+    activeDelegate = "CPU";
   }
   onStage?.("ready");
   return landmarker;

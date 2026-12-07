@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
+import { recordTracking } from "../lib/diagnostics";
+import { HandIdentityTracker } from "../lib/hand-identity";
 import { LandmarkSmoother } from "../lib/landmark-smoother";
-import { createHandLandmarker, toHandFrame } from "../lib/mediapipe";
+import { createHandLandmarker, getActiveDelegate, toHandFrame } from "../lib/mediapipe";
 import type { LandmarkerOptions } from "../lib/mediapipe";
 import type { HandFrame, TrackingStatus } from "../types/hand";
 import { EMPTY_HAND_FRAME } from "../types/hand";
@@ -66,6 +68,7 @@ export function useHandTracking(
       setStage("idle");
       setError(null);
       frameRef.current = { ...EMPTY_HAND_FRAME };
+      recordTracking({ trackingFps: 0, hands: 0 });
       return;
     }
 
@@ -83,6 +86,9 @@ export function useHandTracking(
     // Landmark jitter is removed here, once, so every consumer (overlay,
     // classifier, pitch, chords) works from the same steady positions.
     const smoother = new LandmarkSmoother();
+    // Identity is settled before smoothing and classification, so every
+    // consumer sees the same two hands in every frame.
+    const identity = new HandIdentityTracker();
     let filteredAt = 0;
     let calibrated = 0;
     let calibrationStart = 0;
@@ -121,6 +127,7 @@ export function useHandTracking(
         const cost = performance.now() - inferenceStart;
         inferenceCost = inferenceCost === 0 ? cost : inferenceCost + (cost - inferenceCost) * 0.12;
         const next = toHandFrame(result, timestamp, video.videoWidth, video.videoHeight);
+        next.hands = identity.assign(next.hands, timestamp);
         if (next.hands.length > 0) {
           const dt =
             filteredAt === 0
@@ -149,6 +156,12 @@ export function useHandTracking(
         if (now - windowStart >= 800) {
           const fps = Math.round((frames * 1000) / (now - windowStart));
           const hands = frameRef.current.hands.length;
+          recordTracking({
+            trackingFps: fps,
+            hands,
+            inferenceMs: Math.round(inferenceCost * 10) / 10,
+            delegate: getActiveDelegate() ?? "—",
+          });
           if (hands !== lastHandsRef.current || Math.abs(fps - stats.fps) > 4) {
             lastHandsRef.current = hands;
             setStats({ fps, hands });
@@ -197,6 +210,8 @@ export function useHandTracking(
       cancelAnimationFrame(raf);
       frameRef.current = { ...EMPTY_HAND_FRAME };
       smoother.reset();
+      identity.reset();
+      recordTracking({ trackingFps: 0, hands: 0 });
       landmarkerRef.current = null;
       landmarker?.close();
       landmarker = null;

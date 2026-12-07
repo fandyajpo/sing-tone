@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { AudioEngine } from "../lib/audio-engine";
+import { CanvasFrameSource } from "../lib/canvas-frame";
+import type { Detection } from "../lib/detection-gate";
+import { DetectionGate } from "../lib/detection-gate";
+import { describeHands, diagnosticsActive, recordPitch } from "../lib/diagnostics";
 import { FingerClassifier } from "../lib/finger-classifier";
 import type { FingerState } from "../lib/finger-classifier";
-import { consumeRecalibrationRequest, publishFingerDebug } from "../lib/finger-debug";
 import { displayLandmarks, projectPoint, projectionFor } from "../lib/hand-geometry";
-import type { RenderFingertip, RenderHand } from "../lib/hand-renderer";
+import { HandReader } from "../lib/hand-readings";
 import { HandVisionRenderer } from "../lib/hand-renderer";
 import { MovementAnalyzer } from "../lib/movement-analyzer";
 import type { MoveSample } from "../lib/movement-analyzer";
 import { frequencyFor, readPitch, type PitchWindow } from "../lib/pitch-mapping";
 import { advanceVoiceState, createVoiceState, STILL_SPEED } from "../lib/pitch-state";
 import type { PitchVoiceState } from "../lib/pitch-state";
+import { RenderCache } from "../lib/render-cache";
 import { FINGER_NAMES } from "../types/hand";
-import type { FingerKey, HandFrame, HandSample } from "../types/hand";
+import type { FingerKey, HandFrame } from "../types/hand";
 import type { PitchSnapshot, PitchVoice } from "../types/pitch";
 import { EMPTY_PITCH_SNAPSHOT } from "../types/pitch";
 
-const MAX_FRAME_GAP_MS = 340;
-const MIN_HAND_CONFIDENCE = 0.35;
 /**
  * The readout is a display: 10 Hz is past the point where a musician can see
  * a difference, and it keeps the whole React tree off the 60 Hz path.
@@ -34,8 +36,6 @@ const MARKER_TONE: Partial<Record<FingerState, "detected" | "unstable">> = {
   OCCLUDED: "unstable",
 };
 
-const DEBUG_INTERVAL_MS = 90;
-
 export interface UsePitchSynthParams {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   frameRef: RefObject<HandFrame>;
@@ -49,19 +49,16 @@ export interface UsePitchSynthParams {
   enabled: boolean;
 }
 
-function handOf(hands: HandSample[], side: "left" | "right"): HandSample | null {
-  const match = hands.find((hand) => hand.handedness === side);
-  if (!match) return null;
-  if (match.score > 0 && match.score < MIN_HAND_CONFIDENCE) return null;
-  return match;
-}
-
 /**
  * Turns independently classified fingertips into continuous pitch voices.
  *
  * The classifier decides whether a finger may sound; the movement analyzer
  * reports how it is moving; the pitch state machine smooths Y and schedules
  * frequency ramps. Hidden, folded and occluded fingers never reach audio.
+ *
+ * Recognition runs once per detection and the canvas draws from a cache, both
+ * handled by DetectionGate and RenderCache, so this hook only owns the musical
+ * mapping.
  */
 export function usePitchSynth({
   canvasRef,
@@ -100,46 +97,41 @@ export function usePitchSynth({
     const renderer = rendererRef.current;
     if (!canvas || !leftClassifier || !rightClassifier || !movement || !renderer) return;
 
+    const reader = new HandReader(leftClassifier, rightClassifier);
+    const frameSource = new CanvasFrameSource();
+    const gate = new DetectionGate();
+    const cache = new RenderCache();
     const states = new Map<FingerKey, PitchVoiceState>();
+    const moves = new Map<FingerKey, MoveSample>();
+    const seen = new Set<FingerKey>();
+
     let raf = 0;
-    let last = performance.now();
     let lastPublish = 0;
-    let lastDebug = 0;
+    let visibleHands = 0;
+    let handsLine = "—";
+    let analysisCost = 0;
+    let latency = 0;
+    let passes = 0;
+    let passWindow = performance.now();
+    let analysisHz = 0;
+    let signature = "";
 
     const releaseAll = () => {
-      for (const key of states.keys()) audioRef.current?.pitchOff(key);
       states.clear();
       audioRef.current?.pitchReleaseAll();
       movement.reset();
       leftClassifier.reset();
       rightClassifier.reset();
+      gate.reset();
+      cache.clear();
+      moves.clear();
+      seen.clear();
+      visibleHands = 0;
     };
 
-    const frameLoop = (now: number) => {
-      raf = requestAnimationFrame(frameLoop);
-
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      if (width === 0 || height === 0) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
-      last = now;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pixelWidth = Math.round(width * dpr);
-      const pixelHeight = Math.round(height * dpr);
-      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-        canvas.width = pixelWidth;
-        canvas.height = pixelHeight;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      const frame = frameRef.current;
-      const fresh = frame.timestamp > 0 && now - frame.timestamp < MAX_FRAME_GAP_MS;
-      const hands = fresh ? frame.hands : [];
+    const analyse = (detection: Detection, width: number, height: number) => {
+      const { hands, frame, clock, dt, fresh } = detection;
+      const started = performance.now();
       const projection = projectionFor(frame.videoWidth, frame.videoHeight, width, height);
       const aspect =
         frame.videoWidth > 0 && frame.videoHeight > 0
@@ -147,42 +139,17 @@ export function usePitchSynth({
           : 16 / 9;
 
       const feel = feelRef.current;
-      const leftHand = handOf(hands, "left");
-      const rightHand = handOf(hands, "right");
-      leftClassifier.configure(feel.sensitivity, feel.smoothing);
-      rightClassifier.configure(feel.sensitivity, feel.smoothing);
-      if (consumeRecalibrationRequest()) {
-        leftClassifier.recalibrate();
-        rightClassifier.recalibrate();
-      }
-      const leftReadings = leftClassifier.update(leftHand, aspect, now);
-      const rightReadings = rightClassifier.update(rightHand, aspect, now);
+      const { leftHand, rightHand, leftReadings, rightReadings } = reader.read(
+        hands,
+        aspect,
+        clock,
+        feel,
+      );
 
-      if (import.meta.env.DEV && now - lastDebug >= DEBUG_INTERVAL_MS) {
-        lastDebug = now;
-        publishFingerDebug(
-          [
-            {
-              hand: "left",
-              present: leftHand !== null,
-              profileSamples: leftClassifier.profileSamples,
-              readings: FINGER_NAMES.map((finger) => leftReadings[finger]),
-            },
-            {
-              hand: "right",
-              present: rightHand !== null,
-              profileSamples: rightClassifier.profileSamples,
-              readings: FINGER_NAMES.map((finger) => rightReadings[finger]),
-            },
-          ],
-          now,
-        );
-      }
-
-      const seen = new Set<FingerKey>();
-      const moves = new Map<FingerKey, MoveSample>();
-      const tips: RenderFingertip[] = [];
-      const renderHands: RenderHand[] = [];
+      cache.clear();
+      moves.clear();
+      seen.clear();
+      visibleHands = hands.length;
 
       for (const [hand, readings] of [
         [leftHand, leftReadings] as const,
@@ -190,14 +157,14 @@ export function usePitchSynth({
       ]) {
         if (!hand) continue;
 
-        // The wireframe and chip below describe what the tracker currently
-        // sees, so a slow lock or a fading detection is visible, not guessed.
+        // The wireframe and chip describe what the tracker currently sees, so
+        // a slow lock or a fading detection is visible, not guessed.
         let held = 0;
         for (const finger of FINGER_NAMES) {
           if (readings[finger]?.active === true) held += 1;
         }
         const confidence = hand.score > 0 ? Math.min(1, hand.score) : 1;
-        renderHands.push({
+        cache.hands.push({
           side: hand.handedness,
           label: hand.handedness === "left" ? "Left hand" : "Right hand",
           detail: `${Math.round(confidence * 100)}% · ${held} of 5 held`,
@@ -212,7 +179,7 @@ export function usePitchSynth({
           if (!reading || !reading.visible) continue;
 
           const key = `${hand.handedness}:${finger}` as FingerKey;
-          const move = movement.update(key, reading.x, reading.y, now);
+          const move = movement.update(key, reading.x, reading.y, clock);
           if (move) moves.set(key, move);
           const point = projectPoint(reading.x, reading.y, projection);
           const lean = move ? Math.max(-26, Math.min(26, move.vy * 26)) : 0;
@@ -220,7 +187,7 @@ export function usePitchSynth({
           if (!reading.active) {
             const tone = MARKER_TONE[reading.state];
             if (tone) {
-              tips.push({
+              cache.tips.push({
                 x: point.x,
                 y: point.y,
                 active: false,
@@ -228,6 +195,7 @@ export function usePitchSynth({
                 label: null,
                 pulse: 0,
                 tone,
+                changedAt: 0,
               });
             }
             continue;
@@ -237,7 +205,7 @@ export function usePitchSynth({
           let state = states.get(key);
 
           if (!state) {
-            state = createVoiceState(reading.y, feel, now, reading.extension);
+            state = createVoiceState(reading.y, feel, clock, reading.extension);
             state.velocity = 0.72 + Math.min(0.24, (move?.speed ?? 0) * 0.2);
             states.set(key, state);
             // The lift is handed over with the attack, so a soft finger starts
@@ -250,7 +218,7 @@ export function usePitchSynth({
               reading.y,
               dt,
               feel,
-              now,
+              clock,
               reading.extension,
             );
             if (step.midiChanged) {
@@ -263,17 +231,32 @@ export function usePitchSynth({
 
           const pitch = readPitch(state.midi);
           renderer.emit(point.x, point.y, dt);
-          tips.push({
+          cache.tips.push({
             x: point.x,
             y: point.y,
             active: true,
             extension: reading.extension,
             label: pitch.note,
             finger,
-            pulse: Math.max(0, 1 - (now - state.noteChangedAt) / PULSE_MS),
+            pulse: 0,
             tone: "active",
             lean,
+            changedAt: state.noteChangedAt,
           });
+        }
+      }
+
+      if (diagnosticsActive()) {
+        handsLine = describeHands([
+          { hand: leftHand, readings: leftReadings },
+          { hand: rightHand, readings: rightReadings },
+        ]);
+
+        // Detection start → the moment the audio commands for this frame were
+        // issued: inference, recognition and mapping.
+        if (fresh) {
+          const measured = performance.now() - clock;
+          latency += (measured - latency) * 0.2;
         }
       }
 
@@ -284,8 +267,23 @@ export function usePitchSynth({
         audioRef.current?.pitchOff(key);
       }
 
-      renderer.update(dt);
-      renderer.draw(ctx, tips, width, height, renderHands);
+      const cost = performance.now() - started;
+      analysisCost = analysisCost === 0 ? cost : analysisCost + (cost - analysisCost) * 0.2;
+      passes += 1;
+    };
+
+    const frameLoop = (now: number) => {
+      raf = requestAnimationFrame(frameLoop);
+
+      const view = frameSource.begin(canvas, now);
+      if (!view) return;
+
+      const detection = gate.next(frameRef.current, now);
+      if (detection) analyse(detection, view.width, view.height);
+
+      cache.age(now, PULSE_MS);
+      renderer.update(view.dt);
+      renderer.draw(view.ctx, cache.tips, view.width, view.height, cache.hands);
 
       if (now - lastPublish >= PUBLISH_INTERVAL_MS) {
         lastPublish = now;
@@ -318,14 +316,54 @@ export function usePitchSynth({
           if (!lead || Math.abs(voice.speed) > Math.abs(lead.speed)) lead = voice;
         }
 
-        setSnapshot({ voices, lead, handsVisible: hands.length });
+        const nextSignature = [
+          visibleHands,
+          ...voices.map(
+            (voice) =>
+              `${voice.key}:${voice.note}:${Math.round(voice.cents / 5)}:${Math.round(
+                voice.level * 100,
+              )}:${voice.phase}:${voice.movement}`,
+          ),
+        ].join("|");
+
+        if (nextSignature !== signature) {
+          signature = nextSignature;
+          setSnapshot({ voices, lead, handsVisible: visibleHands });
+        }
+
+        if (diagnosticsActive()) {
+          if (now - passWindow >= 1000) {
+            analysisHz = Math.round((passes * 1000) / (now - passWindow));
+            passes = 0;
+            passWindow = now;
+          }
+          recordPitch({
+            analysisMs: Math.round(analysisCost * 10) / 10,
+            analysisHz,
+            latencyMs: Math.round(latency),
+            voices: states.size,
+            lead: lead ? `${lead.note} ${lead.finger}` : null,
+            level: lead ? lead.level : 0,
+            handsLine,
+          });
+        }
       }
     };
 
     raf = requestAnimationFrame(frameLoop);
 
+    // A hidden tab stops requestAnimationFrame, so without this the last chord
+    // or bend would keep sounding until the performer came back.
+    const onVisibility = () => {
+      if (document.hidden) releaseAll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", releaseAll);
+
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", releaseAll);
       releaseAll();
       setSnapshot(EMPTY_PITCH_SNAPSHOT);
       const ctx = canvas.getContext("2d");
@@ -337,4 +375,3 @@ export function usePitchSynth({
 
   return { snapshot };
 }
-

@@ -4,6 +4,7 @@ import { SettingsSheet } from "./components/BottomSheet/SettingsSheet";
 import { CameraSelector } from "./components/CameraSelector/CameraSelector";
 import { CameraView } from "./components/CameraView/CameraView";
 import { DemoSongs } from "./components/DemoSongs/DemoSongs";
+import { DiagnosticsOverlay } from "./components/Diagnostics/DiagnosticsOverlay";
 import { FingerDebugOverlay } from "./components/FingerDebug/FingerDebugOverlay";
 import { GestureHud } from "./components/GestureHud/GestureHud";
 import { GuidePanel } from "./components/GuidePanel/GuidePanel";
@@ -62,6 +63,7 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const [snapshotConsent, setSnapshotConsent] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
   const [settings, setSettings] =
     useState<PerformanceSettings>(INITIAL_SETTINGS);
   const [rangeId, setRangeId] = useState<PianoRangeId>(readStoredPianoRange);
@@ -315,6 +317,14 @@ export default function App() {
           <span className="text-ink">{voiceCount}</span>
         </div>
       )}
+      <button
+        type="button"
+        onClick={() => setDiagOpen((open) => !open)}
+        aria-pressed={diagOpen}
+        className="mt-0.5 self-start rounded-[2px] border border-edge px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-ink-soft"
+      >
+        {diagOpen ? "hide diag" : "diag"}
+      </button>
       {/* {snapshotConsent && (
         <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-ink-soft">
           <span>
@@ -642,6 +652,8 @@ export default function App() {
           onRetry={retryInitialization}
         />
       )}
+
+      {diagOpen && <DiagnosticsOverlay onClose={() => setDiagOpen(false)} />}
 
       {import.meta.env.DEV && <FingerDebugOverlay />}
 

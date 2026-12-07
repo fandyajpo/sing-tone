@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { AudioEngine } from "../lib/audio-engine";
+import { CanvasFrameSource } from "../lib/canvas-frame";
+import type { Detection } from "../lib/detection-gate";
+import { DetectionGate } from "../lib/detection-gate";
 import {
   chordFor,
   type Chord,
@@ -16,7 +19,7 @@ import {
   voicingFromPose,
 } from "../lib/gesture-poses";
 import { FingerClassifier } from "../lib/finger-classifier";
-import { consumeRecalibrationRequest, publishFingerDebug } from "../lib/finger-debug";
+import { HandReader } from "../lib/hand-readings";
 import {
   displayLandmarks,
   fingertipsOf,
@@ -25,9 +28,8 @@ import {
   projectionFor,
 } from "../lib/hand-geometry";
 import { HandVisionRenderer } from "../lib/hand-renderer";
-import type { RenderFingertip, RenderHand } from "../lib/hand-renderer";
-import { FINGER_NAMES } from "../types/hand";
-import type { HandFrame, HandSample } from "../types/hand";
+import { RenderCache } from "../lib/render-cache";
+import type { HandFrame } from "../types/hand";
 import type { PianoNote } from "../types/piano";
 
 export interface GestureSnapshot {
@@ -68,27 +70,20 @@ export interface UseGestureSynthResult {
   handsVisible: number;
 }
 
-const MAX_FRAME_GAP_MS = 340;
 /** A chord has to hold this long before it replaces the sounding one. */
 const CHORD_SETTLE_MS = 120;
 /** Grace period so a single dropped detection does not cut the chord. */
 const MUTE_GRACE_MS = 190;
 const PULSE_MS = 700;
-const MIN_HAND_CONFIDENCE = 0.35;
-const DEBUG_INTERVAL_MS = 90;
-
-function handOf(hands: HandSample[], side: "left" | "right"): HandSample | null {
-  const match = hands.find((hand) => hand.handedness === side);
-  if (!match) return null;
-  if (match.score > 0 && match.score < MIN_HAND_CONFIDENCE) return null;
-  return match;
-}
 
 /**
  * Turns both hand poses into chords. Left hand picks the degree and the
  * major/minor tilt, right hand picks the voicing and the octave. A chord is
  * only retriggered when its identity changes and the pose has settled, so
  * tracking jitter never machine-guns notes.
+ *
+ * Recognition is driven by detections and the canvas draws from a cache, both
+ * handled by DetectionGate and RenderCache; this hook owns chord selection.
  */
 export function useGestureSynth({
   canvasRef,
@@ -102,11 +97,6 @@ export function useGestureSynth({
 }: UseGestureSynthParams): UseGestureSynthResult {
   const [snapshot, setSnapshot] = useState<GestureSnapshot>(EMPTY_GESTURE_SNAPSHOT);
   const [handsVisible, setHandsVisible] = useState(0);
-
-  const leftTrackerRef = useRef<GestureHandTracker | null>(null);
-  const rightTrackerRef = useRef<GestureHandTracker | null>(null);
-  if (!leftTrackerRef.current) leftTrackerRef.current = new GestureHandTracker();
-  if (!rightTrackerRef.current) rightTrackerRef.current = new GestureHandTracker();
 
   const leftClassifierRef = useRef<FingerClassifier | null>(null);
   const rightClassifierRef = useRef<FingerClassifier | null>(null);
@@ -126,17 +116,19 @@ export function useGestureSynth({
   useEffect(() => {
     if (!enabled) return;
     const canvas = canvasRef.current;
-    const leftTracker = leftTrackerRef.current;
-    const rightTracker = rightTrackerRef.current;
     const renderer = rendererRef.current;
     const leftClassifier = leftClassifierRef.current;
     const rightClassifier = rightClassifierRef.current;
-    if (!canvas || !leftTracker || !rightTracker || !renderer) return;
-    if (!leftClassifier || !rightClassifier) return;
+    if (!canvas || !renderer || !leftClassifier || !rightClassifier) return;
+
+    const reader = new HandReader(leftClassifier, rightClassifier);
+    // Pose reading holds no state, so one instance serves both hands.
+    const tracker = new GestureHandTracker();
+    const frameSource = new CanvasFrameSource();
+    const gate = new DetectionGate();
+    const cache = new RenderCache();
 
     let raf = 0;
-    let last = performance.now();
-    let lastDebug = 0;
     let active: { id: string; name: string; notes: PianoNote[] } | null = null;
     let pending: { chord: Chord; since: number; velocity: number } | null = null;
     let lastVoicing: ChordVoicing = "root";
@@ -153,79 +145,44 @@ export function useGestureSynth({
       active = null;
     };
 
-    const attack = (chord: Chord, velocity: number) => {
+    const attack = (chord: Chord, velocity: number, clock: number) => {
       release();
       for (const note of chord.notes) audioRef.current?.noteOn(note, velocity);
       active = { id: chord.id, name: chord.name, notes: chord.notes };
-      pulseAt = performance.now();
+      pulseAt = clock;
     };
 
-    const frameLoop = (now: number) => {
-      raf = requestAnimationFrame(frameLoop);
+    const resetAll = () => {
+      release();
+      audioRef.current?.releaseAll();
+      pending = null;
+      signature = "";
+      knownHands = -1;
+      gate.reset();
+      cache.clear();
+      leftClassifier.reset();
+      rightClassifier.reset();
+      setSnapshot(EMPTY_GESTURE_SNAPSHOT);
+      setHandsVisible(0);
+    };
 
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      if (width === 0 || height === 0) return;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      const dt = Math.min(0.06, Math.max(0.001, (now - last) / 1000));
-      last = now;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pixelWidth = Math.round(width * dpr);
-      const pixelHeight = Math.round(height * dpr);
-      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-        canvas.width = pixelWidth;
-        canvas.height = pixelHeight;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      const frame = frameRef.current;
-      const fresh = frame.timestamp > 0 && now - frame.timestamp < MAX_FRAME_GAP_MS;
-      const hands = fresh ? frame.hands : [];
+    const analyse = (detection: Detection, width: number, height: number) => {
+      const { hands, frame, clock, dt } = detection;
       const projection = projectionFor(frame.videoWidth, frame.videoHeight, width, height);
       const aspect =
         frame.videoWidth > 0 && frame.videoHeight > 0
           ? frame.videoWidth / frame.videoHeight
           : 16 / 9;
 
-      const leftHand = handOf(hands, "left");
-      const rightHand = handOf(hands, "right");
       const feel = feelRef.current;
-      leftClassifier.configure(feel.sensitivity, feel.smoothing);
-      rightClassifier.configure(feel.sensitivity, feel.smoothing);
-      if (consumeRecalibrationRequest()) {
-        leftClassifier.recalibrate();
-        rightClassifier.recalibrate();
-      }
-      const leftReadings = leftClassifier.update(leftHand, aspect, now);
-      const rightReadings = rightClassifier.update(rightHand, aspect, now);
-      const leftPose = leftTracker.update(leftHand, leftReadings, aspect);
-      const rightPose = rightTracker.update(rightHand, rightReadings, aspect);
-
-      if (import.meta.env.DEV && now - lastDebug >= DEBUG_INTERVAL_MS) {
-        lastDebug = now;
-        publishFingerDebug(
-          [
-            {
-              hand: "left",
-              present: leftHand !== null,
-              profileSamples: leftClassifier.profileSamples,
-              readings: FINGER_NAMES.map((finger) => leftReadings[finger]),
-            },
-            {
-              hand: "right",
-              present: rightHand !== null,
-              profileSamples: rightClassifier.profileSamples,
-              readings: FINGER_NAMES.map((finger) => rightReadings[finger]),
-            },
-          ],
-          now,
-        );
-      }
+      const { leftHand, rightHand, leftReadings, rightReadings } = reader.read(
+        hands,
+        aspect,
+        clock,
+        feel,
+      );
+      const leftPose = tracker.update(leftHand, leftReadings, aspect);
+      const rightPose = tracker.update(rightHand, rightReadings, aspect);
 
       const degree = degreeFromPose(leftPose);
       const mode = modeFromPose(leftPose);
@@ -259,14 +216,14 @@ export function useGestureSynth({
 
       if (!target) {
         pending = null;
-        if (active && now - lastChordAt > MUTE_GRACE_MS) release();
+        if (active && clock - lastChordAt > MUTE_GRACE_MS) release();
       } else {
-        lastChordAt = now;
+        lastChordAt = clock;
         if (!active || active.id !== target.id) {
           if (!pending || pending.chord.id !== target.id) {
-            pending = { chord: target, since: now, velocity };
-          } else if (now - pending.since >= CHORD_SETTLE_MS) {
-            attack(pending.chord, pending.velocity);
+            pending = { chord: target, since: clock, velocity };
+          } else if (clock - pending.since >= CHORD_SETTLE_MS) {
+            attack(pending.chord, pending.velocity, clock);
             pending = null;
           }
         } else {
@@ -274,9 +231,7 @@ export function useGestureSynth({
         }
       }
 
-      const pulse = Math.max(0, 1 - (now - pulseAt) / PULSE_MS);
-      const tips: RenderFingertip[] = [];
-      const renderHands: RenderHand[] = [];
+      cache.clear();
 
       for (const [hand, pose] of [
         [leftHand, leftPose] as const,
@@ -284,7 +239,7 @@ export function useGestureSynth({
       ]) {
         if (!hand || !pose.present) continue;
         const confidence = hand.score > 0 ? Math.min(1, hand.score) : 1;
-        renderHands.push({
+        cache.hands.push({
           side: hand.handedness,
           label: hand.handedness === "left" ? "Left · degree" : "Right · voicing",
           detail: `${Math.round(confidence * 100)}% · ${pose.nonThumbCount} fingers`,
@@ -297,19 +252,20 @@ export function useGestureSynth({
           if (!pose.extended[tip.finger]) continue;
           const point = projectPoint(tip.x, tip.y, projection);
           if (active) renderer.emit(point.x, point.y, dt);
-          tips.push({
+          cache.tips.push({
             x: point.x,
             y: point.y,
             active: active !== null,
             extension: 1,
             label: null,
             finger: tip.finger,
-            pulse,
+            pulse: 0,
+            changedAt: active ? pulseAt : 0,
           });
         }
       }
 
-      if (pulse > 0.92 && active) {
+      if (pulseAt === clock && active) {
         const anchor = leftHand ?? rightHand;
         if (anchor) {
           const wrist = pointAt(anchor.landmarks, 0);
@@ -317,9 +273,6 @@ export function useGestureSynth({
           renderer.burst(point.x, point.y, 0.7);
         }
       }
-
-      renderer.update(dt);
-      renderer.draw(ctx, tips, width, height, renderHands);
 
       const nextSignature = [
         active ? active.id : "",
@@ -351,15 +304,35 @@ export function useGestureSynth({
       }
     };
 
+    const frameLoop = (now: number) => {
+      raf = requestAnimationFrame(frameLoop);
+
+      const view = frameSource.begin(canvas, now);
+      if (!view) return;
+
+      const detection = gate.next(frameRef.current, now);
+      if (detection) analyse(detection, view.width, view.height);
+
+      cache.age(now, PULSE_MS);
+      renderer.update(view.dt);
+      renderer.draw(view.ctx, cache.tips, view.width, view.height, cache.hands);
+    };
+
     raf = requestAnimationFrame(frameLoop);
+
+    // Hidden tab: requestAnimationFrame pauses, so the held chord must be
+    // released here or it would keep ringing with no view of the camera.
+    const onVisibility = () => {
+      if (document.hidden) resetAll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", resetAll);
 
     return () => {
       cancelAnimationFrame(raf);
-      release();
-      audioRef.current?.releaseAll();
-      signature = "";
-      setSnapshot(EMPTY_GESTURE_SNAPSHOT);
-      setHandsVisible(0);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", resetAll);
+      resetAll();
       const ctx = canvas.getContext("2d");
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
     };
